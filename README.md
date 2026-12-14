@@ -2,6 +2,8 @@
 
 A clickable prototype for the HCI PM-AI course (May Elazar and Roi Nakmias). The day before a recurring deposit that may fail, Vaulta warns the customer, and they can lower, skip or move the deposit, or explain their situation to an assistant that proposes one change for them to confirm. The full spec is in [PRD.md](PRD.md).
 
+**Try it:** https://vaulta-deposit-assistant.onrender.com (first load can take a minute)
+
 > **Prototype · simulated data.** No bank, no money, no real customers. By default the assistant is a **scripted demo**: no AI, no API key, no network calls.
 
 ## Run it locally
@@ -92,4 +94,7 @@ Cases 4, 5, 11 and 12 also need a person to judge tone and wording; the summary 
 
 ## Deployment
 
-Not deployed yet. If it is deployed on a free host, remember that storage may reset: download the CSVs from the Events screen after each pilot session.
+**Live:** https://vaulta-deposit-assistant.onrender.com (Render free web service, demo mode, settings in [render.yaml](render.yaml)). Every push to `main` redeploys it.
+
+- **It sleeps after 15 minutes without visitors.** The first visit after that takes about a minute; open the link a minute before a pilot session.
+- **Storage resets** on every restart, sleep or redeploy. Download the CSVs from Team view → Events after each pilot session.
