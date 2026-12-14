@@ -6,7 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "seed": "node src/seed-cli.js"
+    "seed": "node src/seed-cli.js",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=18"
