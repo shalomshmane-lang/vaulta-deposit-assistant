@@ -297,6 +297,7 @@ screens.assistant = async (el) => {
         return `<div class="msg ai">${esc(m.text)}
           ${m.proposal ? `<button class="btn primary" style="margin-top:8px" data-review="${i}">Review: ${esc(ACTION_TITLE[m.proposal.action])}</button>` : ''}
           ${m.handoff ? `<p class="small" style="margin-top:6px"><strong>A person will reply by ${esc(m.handoff.reply_by_text)}.</strong></p>` : ''}
+          ${m.buttons ? fallbackButtons(i, false) : ''}
           <div class="rate" role="group" aria-label="Rate this answer">Rate:
             ${['useful', 'wrong', 'confusing'].map((r) => `<button data-rate="${i}" data-v="${r}" aria-pressed="${m.rating === r}">${r}</button>`).join('')}
           </div></div>`;
@@ -346,7 +347,7 @@ screens.assistant = async (el) => {
     const slow = setTimeout(() => { thinking.text = 'Still thinking…'; draw(); }, 3000);
     $('#send').disabled = true;
     const history = S.chat.filter((m) => m.role !== 'system').map((m) => ({ role: m.role === 'ai' ? 'assistant' : 'user', text: m.text }));
-    const r = await api('/api/assistant', { ...ctx(), mode, message: text, history: history.slice(0, -1) });
+    const r = await api('/api/assistant', { ...ctx(), message: text, history: history.slice(0, -1) });
     clearTimeout(slow);
     S.chat.splice(S.chat.indexOf(thinking), 1);
     $('#send').disabled = false;
@@ -357,7 +358,7 @@ screens.assistant = async (el) => {
         text: timeout ? 'This is taking too long. You can still change this deposit here:' : 'The assistant is not available right now. You can still change this deposit here, or contact support.',
       });
     } else {
-      S.chat.push({ role: 'ai', id: r.message_id, text: r.reply, proposal: r.proposal || null, handoff: r.handoff || null });
+      S.chat.push({ role: 'ai', id: r.message_id, text: r.reply, proposal: r.proposal || null, handoff: r.handoff || null, buttons: Boolean(r.fallback_buttons) });
       if (r.rule_error) S.chat.push({ role: 'system', text: r.rule_error, buttons: true });
     }
     draw();

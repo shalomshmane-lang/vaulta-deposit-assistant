@@ -6,6 +6,9 @@ const express = require('express');
 const crypto = require('crypto');
 const db = require('./src/db');
 const rules = require('./src/rules');
+const { runAssistantTurn, runSupportDraft, MAX_MESSAGE } = require('./src/assistant');
+const { logEvent } = require('./src/events');
+const claude = require('./src/claude');
 
 const conn = db.open();
 if (db.isEmpty(conn)) db.resetToSeed(conn);
@@ -88,10 +91,76 @@ app.get('/api/allowed', (req, res) => {
   res.json({ allowed: rules.allowedActions(plan) });
 });
 
-// ---------- Deposit Assistant (Claude is connected in step 4) ----------
-// Until then it answers "unavailable", which exercises the PRD section 8 fallback.
-app.post('/api/assistant', (req, res) => {
-  res.status(503).json({ ok: false, error: 'assistant_unavailable' });
+// ---------- Deposit Assistant (Claude, server only) ----------
+function lastFailure(planId) {
+  return conn.prepare("SELECT * FROM pulls WHERE plan_id = ? AND status = 'failed' ORDER BY pull_date DESC LIMIT 1").get(planId);
+}
+
+function createHandoff({ persona, scenario, plan, customer_message, reason, tag_suggested = null, draft = null }) {
+  const { lastInsertRowid } = conn.prepare(`INSERT INTO handoffs (persona_id, scenario, customer_message, reason, tag_suggested, draft)
+    VALUES (?, ?, ?, ?, ?, ?)`).run(persona, scenario, String(customer_message || '').slice(0, 500), reason, tag_suggested, draft);
+  const by = replyBy(plan.today);
+  return { id: Number(lastInsertRowid), reply_by: by, reply_by_text: rules.prettyDate(by) };
+}
+
+// Support Draft runs in the background after a hand-off; the inbox shows it when ready.
+function draftHandoff(id, plan, failure) {
+  const h = conn.prepare('SELECT * FROM handoffs WHERE id = ?').get(id);
+  runSupportDraft({ customer_message: h.customer_message, plan, failure, reason: h.reason }).then((r) => {
+    if (r.status !== 'ok') {
+      logEvent(conn, 'assistant_error', { persona: h.persona_id, screen: 'support_inbox', props: { error_type: r.error_type, feature: 'support_draft' } });
+      return;
+    }
+    conn.prepare("UPDATE handoffs SET tag_suggested = ?, draft = ? WHERE id = ? AND status = 'open'").run(r.tag, r.draft || null, id);
+  });
+}
+
+// Body: { persona, scenario, message, history: [{ role: 'user'|'assistant', text }] }
+app.post('/api/assistant', async (req, res) => {
+  const { persona, scenario, message, history } = req.body || {};
+  const plan = getPlan(persona, scenario);
+  if (!plan) return res.status(404).json({ ok: false, error: 'Unknown persona or scenario' });
+  const text = String(message || '').trim().slice(0, MAX_MESSAGE);
+  if (!text) return res.status(400).json({ ok: false, error: 'Empty message' });
+  const mode = scenario === 'recovery' ? 'recovery' : 'pre_pull';
+  const failure = mode === 'recovery' ? lastFailure(plan.id) : null;
+
+  const r = await runAssistantTurn({ mode, plan, failure, history: Array.isArray(history) ? history : [], message: text });
+  const message_id = crypto.randomUUID();
+
+  // Claude slow, down, refused or broken JSON -> the buttons still work (PRD section 8).
+  if (r.status === 'error') {
+    logEvent(conn, 'assistant_error', { persona, screen: 'assistant', props: { error_type: r.error_type, latency_ms: r.latency_ms } });
+    if (r.error_type === 'no_key') console.warn('ANTHROPIC_API_KEY is not set: the assistant shows the fallback.');
+    return res.json({ ok: false, error: r.error_type === 'timeout' ? 'timeout' : 'unavailable' });
+  }
+
+  // Reply failed the phrase check: safe fixed reply + hand-off.
+  if (r.status === 'blocked') {
+    logEvent(conn, 'assistant_error', { persona, screen: 'assistant', props: { error_type: 'blocked_reply', rule: r.blocked.rule } });
+    const h = createHandoff({ persona, scenario, plan, customer_message: text, reason: `blocked_reply:${r.blocked.rule}` });
+    draftHandoff(h.id, plan, failure);
+    return res.json({ ok: true, message_id, reply: r.reply, handoff: h, fallback_buttons: true });
+  }
+
+  const { output, proposal_check } = r;
+  logEvent(conn, 'assistant_action_proposed', {
+    persona, screen: 'assistant', props: { action: output.action.type, confidence: output.confidence, latency_ms: r.latency_ms },
+  });
+  const out = { ok: true, message_id, reply: output.reply, question: output.question, action: output.action.type };
+
+  if (output.action.type === 'handoff') {
+    out.handoff = createHandoff({ persona, scenario, plan, customer_message: text, reason: output.action.reason || output.action.tag });
+    draftHandoff(out.handoff.id, plan, failure);
+  } else if (proposal_check && proposal_check.ok) {
+    const id = crypto.randomUUID();
+    proposals.set(id, { persona, scenario, action: output.action.type, params: proposal_check.params, source: 'assistant', customer_text: text, created: Date.now() });
+    out.proposal = { proposal_id: id, action: output.action.type, summary: proposal_check.summary };
+  } else if (proposal_check) {
+    // Action breaks a business rule: the rule in plain words and the allowed choices; nothing is proposed.
+    out.rule_error = proposal_check.error;
+  }
+  res.json(out);
 });
 
 // Customer rates an AI answer: useful / wrong / confusing.
@@ -169,4 +238,7 @@ app.get('/api/export/:name.csv', (req, res) => {
 });
 
 const PORT = Number(process.env.PORT) || 3000;
-app.listen(PORT, () => console.log(`Vaulta prototype on http://localhost:${PORT}`));
+app.listen(PORT, () => {
+  console.log(`Vaulta prototype on http://localhost:${PORT}`);
+  console.log(claude.hasKey() ? `Claude model: ${claude.MODEL}` : 'No ANTHROPIC_API_KEY: the assistant will show its fallback.');
+});
