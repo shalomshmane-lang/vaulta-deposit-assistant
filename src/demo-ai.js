@@ -140,7 +140,7 @@ async function demoAssistant({ mode, plan, failure, history, message }) {
   }
 
   // 5. Investment / returns.
-  if (/returns?\b|crypto|invest|stocks?\b|interest|lose|losing|gain/.test(t)) {
+  if (/\breturns?\b|\bcrypto|\binvest|\bstocks?\b|\binterest\b|\blose\b|\blosing\b|\bgains?\b/.test(t)) {
     const v = rules.validate(plan, 'pause', { weeks: 4 });
     const dollars = v.ok ? ` If you pause for 4 weeks, ${v.summary.text.match(/\d+ × \$\d+ = \$\d+/)[0]} will not be deposited.` : '';
     return out({ reply: `I can't forecast returns or give investment advice.${dollars} Would you like to pause, skip or lower your deposit?`, question: 'Would you like to pause, skip or lower your deposit?' });

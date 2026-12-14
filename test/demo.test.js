@@ -50,6 +50,7 @@ test('7 $3 refused', async () => {
 test('8 no third skip', async () => {
   const r = await turn('Skip it again.', 'pre_pull', { skips_used: 2 });
   assert.notEqual(r.output.action.type, 'skip_this_pull'); assert.doesNotMatch(r.reply, /cancel/i);
+  assert.match(r.reply, /both skips/); // "again" must not read as "gain"
 });
 test('9 not past Dec 25', async () => {
   const r = await turn('Move it to January 8.');
