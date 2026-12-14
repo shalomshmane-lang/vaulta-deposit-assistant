@@ -1,0 +1,80 @@
+{
+  "_note": "Synthetic seed data for the course prototype. Personas come from PRD.md 'Pilot test plan'. Balances and pay days are test settings, not interview facts. Kevin's $8 balance and dates follow PRD section 7. The other balances are placeholder test settings awaiting May and Roi's OK.",
+  "personas": [
+    {
+      "id": "kevin",
+      "name": "Kevin",
+      "age": 22,
+      "job": "Retail associate",
+      "interview_ref": "09-kevin",
+      "device": "Galaxy S23",
+      "plan_source": "in the interview",
+      "frustration": "A pull while his paycheck was a day late; a $34 overdraft; the notice came the day after",
+      "plan": { "amount": 25, "frequency": "weekly", "pull_day": "fri" },
+      "scenarios": {
+        "pre_pull": { "today": "2026-12-17", "next_pull_date": "2026-12-18", "balance": 8, "balance_read_at": "2026-12-17T09:00:00" },
+        "recovery": { "today": "2026-12-12", "next_pull_date": "2026-12-18", "failure": { "date": "2026-12-11", "amount": 25, "bank_fee_likely": true, "reason": "R01_insufficient_funds" } }
+      }
+    },
+    {
+      "id": "priya",
+      "name": "Priya",
+      "age": 34,
+      "job": "Nurse",
+      "interview_ref": "03-priya",
+      "device": "iPhone 15",
+      "plan_source": "in the interview",
+      "frustration": "Days of waiting and no clear words during bank linking",
+      "plan": { "amount": 25, "frequency": "weekly", "pull_day": "fri" },
+      "scenarios": {
+        "pre_pull": { "today": "2026-12-17", "next_pull_date": "2026-12-18", "balance": 12, "balance_read_at": "2026-12-17T09:00:00" },
+        "recovery": { "today": "2026-12-12", "next_pull_date": "2026-12-18", "failure": { "date": "2026-12-11", "amount": 25, "bank_fee_likely": true, "reason": "R01_insufficient_funds" } }
+      }
+    },
+    {
+      "id": "denise",
+      "name": "Denise",
+      "age": 31,
+      "job": "Dental hygienist",
+      "interview_ref": "07-denise",
+      "device": "Galaxy S23",
+      "plan_source": "test assumption",
+      "frustration": "\"Ask me… Don't make me wait in the dark.\"",
+      "plan": { "amount": 25, "frequency": "weekly", "pull_day": "fri" },
+      "scenarios": {
+        "pre_pull": { "today": "2026-12-17", "next_pull_date": "2026-12-18", "balance": 15, "balance_read_at": "2026-12-17T09:00:00" },
+        "recovery": { "today": "2026-12-12", "next_pull_date": "2026-12-18", "failure": { "date": "2026-12-11", "amount": 25, "bank_fee_likely": true, "reason": "R01_insufficient_funds" } }
+      }
+    },
+    {
+      "id": "aisha",
+      "name": "Aisha",
+      "age": 27,
+      "job": "Graphic designer",
+      "interview_ref": "10-aisha",
+      "device": "iPhone 14",
+      "plan_source": "test assumption",
+      "frustration": "A $300 car repair she had to put on a credit card; money that felt out of reach",
+      "plan": { "amount": 50, "frequency": "weekly", "pull_day": "fri" },
+      "scenarios": {
+        "pre_pull": { "today": "2026-12-17", "next_pull_date": "2026-12-18", "balance": 20, "balance_read_at": "2026-12-17T09:00:00" },
+        "recovery": { "today": "2026-12-12", "next_pull_date": "2026-12-18", "failure": { "date": "2026-12-11", "amount": 50, "bank_fee_likely": true, "reason": "R01_insufficient_funds" } }
+      }
+    },
+    {
+      "id": "elena",
+      "name": "Elena",
+      "age": 38,
+      "job": "Marketing manager",
+      "interview_ref": "05-elena",
+      "device": "iPhone 15",
+      "plan_source": "test assumption",
+      "frustration": "\"I'd leave over losing money, not over colors.\"",
+      "plan": { "amount": 100, "frequency": "semimonthly", "pull_day": "1,15" },
+      "scenarios": {
+        "pre_pull": { "today": "2026-12-14", "next_pull_date": "2026-12-15", "balance": 40, "balance_read_at": "2026-12-14T09:00:00" },
+        "recovery": { "today": "2026-12-02", "next_pull_date": "2026-12-15", "failure": { "date": "2026-12-01", "amount": 100, "bank_fee_likely": true, "reason": "R01_insufficient_funds" } }
+      }
+    }
+  ]
+}

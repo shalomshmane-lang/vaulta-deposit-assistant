@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vaulta · Seed check</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 420px; margin: 0 auto; padding: 16px; color: #1a1a1a; }
+    .proto { font-size: 11px; color: #666; background: #f1f1f1; display: inline-block; padding: 2px 8px; border-radius: 10px; }
+    pre { background: #f7f7f7; padding: 8px; font-size: 11px; overflow-x: auto; }
+    button { padding: 8px 12px; }
+  </style>
+</head>
+<body>
+  <span class="proto">Prototype · simulated data</span>
+  <h1>Step 1: seed check</h1>
+  <p>Temporary page. The real screens come in step 3.</p>
+  <button id="reset">Reset to seed</button>
+  <pre id="out">Loading…</pre>
+  <script>
+    async function load() {
+      const { personas, scenarios } = await (await fetch('/api/personas')).json();
+      const rows = [];
+      for (const p of personas) for (const s of scenarios) {
+        const st = await (await fetch(`/api/state?persona=${p.id}&scenario=${s}`)).json();
+        rows.push(`${p.name} · ${s}\n  plan $${st.plan.amount} ${st.plan.frequency} (${st.plan.pull_day}), today ${st.plan.today}, next pull ${st.plan.next_pull_date}` +
+          (st.plan.balance != null ? `, balance $${st.plan.balance}` : '') +
+          `\n  pulls: ${st.pulls.map(x => `${x.pull_date} $${x.amount} ${x.status}`).join('; ')}`);
+      }
+      document.getElementById('out').textContent = rows.join('\n\n');
+    }
+    document.getElementById('reset').onclick = async () => { await fetch('/api/reset', { method: 'POST' }); load(); };
+    load();
+  </script>
+</body>
+</html>
