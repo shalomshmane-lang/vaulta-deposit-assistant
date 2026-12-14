@@ -18,7 +18,8 @@ app.get('/api/health', (req, res) => res.json({ ok: true }));
 
 // Start screen: list personas and the two scenarios.
 app.get('/api/personas', (req, res) => {
-  const personas = conn.prepare('SELECT * FROM personas ORDER BY rowid').all();
+  const personas = conn.prepare(`SELECT p.*, s.amount AS plan_amount, s.frequency AS plan_frequency, s.pull_day AS plan_pull_day
+    FROM personas p JOIN plans s ON s.persona_id = p.id AND s.scenario = 'pre_pull' ORDER BY p.rowid`).all();
   res.json({ personas, scenarios: db.SCENARIOS });
 });
 
@@ -30,7 +31,8 @@ app.get('/api/state', (req, res) => {
   if (!p) return res.status(404).json({ error: 'Unknown persona' });
   const plan = conn.prepare('SELECT * FROM plans WHERE persona_id = ? AND scenario = ?').get(persona, scenario);
   const pulls = conn.prepare('SELECT * FROM pulls WHERE plan_id = ? ORDER BY pull_date').all(plan.id);
-  res.json({ persona: p, plan, pulls });
+  const changes = conn.prepare('SELECT * FROM plan_changes WHERE plan_id = ? ORDER BY id DESC LIMIT 5').all(plan.id);
+  res.json({ persona: p, plan, pulls, changes, allowed: rules.allowedActions(plan) });
 });
 
 // Reset button: restore the seed data between pilot sessions.
@@ -84,6 +86,86 @@ app.get('/api/allowed', (req, res) => {
   const plan = getPlan(req.query.persona, req.query.scenario);
   if (!plan) return res.status(404).json({ error: 'Unknown persona or scenario' });
   res.json({ allowed: rules.allowedActions(plan) });
+});
+
+// ---------- Deposit Assistant (Claude is connected in step 4) ----------
+// Until then it answers "unavailable", which exercises the PRD section 8 fallback.
+app.post('/api/assistant', (req, res) => {
+  res.status(503).json({ ok: false, error: 'assistant_unavailable' });
+});
+
+// Customer rates an AI answer: useful / wrong / confusing.
+app.post('/api/rate', (req, res) => {
+  const { persona, message_id, rating } = req.body || {};
+  if (!['useful', 'wrong', 'confusing'].includes(rating)) return res.status(400).json({ ok: false, error: 'Bad rating' });
+  conn.prepare('INSERT INTO ai_ratings (persona_id, message_id, rating) VALUES (?, ?, ?)').run(persona, message_id || null, rating);
+  res.json({ ok: true });
+});
+
+// ---------- Hand-offs and the Support inbox ----------
+// "A person will reply by …": one business day after the scenario's simulated today.
+function replyBy(today) {
+  let d = rules.addDays(today, 1);
+  while ([0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())) d = rules.addDays(d, 1);
+  return d;
+}
+
+app.post('/api/handoffs', (req, res) => {
+  const { persona, scenario, customer_message, reason, tag_suggested, draft } = req.body || {};
+  const plan = getPlan(persona, scenario);
+  if (!plan) return res.status(404).json({ ok: false, error: 'Unknown persona or scenario' });
+  const text = String(customer_message || '').slice(0, 500);
+  const { lastInsertRowid } = conn.prepare(`INSERT INTO handoffs (persona_id, scenario, customer_message, reason, tag_suggested, draft)
+    VALUES (?, ?, ?, ?, ?, ?)`).run(persona, scenario, text, reason || 'contact_support', tag_suggested || null, draft || null);
+  const by = replyBy(plan.today);
+  res.json({ ok: true, id: lastInsertRowid, reply_by: by, reply_by_text: rules.prettyDate(by) });
+});
+
+// Oldest first (PRD section 8: unanswered hand-offs are shown oldest first).
+app.get('/api/handoffs', (req, res) => {
+  const rows = conn.prepare(`SELECT h.*, p.name AS persona_name FROM handoffs h JOIN personas p ON p.id = h.persona_id
+    ORDER BY (h.status = 'sent'), h.id`).all();
+  res.json({ handoffs: rows });
+});
+
+// The agent approves the draft as is, or edits it (text and/or tag), then sends.
+app.post('/api/handoffs/:id/send', (req, res) => {
+  const h = conn.prepare('SELECT * FROM handoffs WHERE id = ?').get(req.params.id);
+  if (!h) return res.status(404).json({ ok: false, error: 'Unknown case' });
+  if (h.status === 'sent') return res.status(409).json({ ok: false, error: 'Already sent' });
+  const tag = ['U1', 'U4', 'other'].includes(req.body.tag) ? req.body.tag : null;
+  const text = String(req.body.text || '').trim();
+  if (!tag) return res.status(400).json({ ok: false, error: 'Choose a tag' });
+  if (!text) return res.status(400).json({ ok: false, error: 'Write a reply' });
+  const edited = text !== (h.draft || '') || tag !== h.tag_suggested;
+  conn.prepare("UPDATE handoffs SET tag_final = ?, final_text = ?, status = 'sent', sent_at = datetime('now') WHERE id = ?").run(tag, text, h.id);
+  res.json({ ok: true, edited });
+});
+
+// ---------- Events screen and CSV downloads ----------
+app.get('/api/events', (req, res) => {
+  res.json({ events: conn.prepare('SELECT * FROM events ORDER BY id DESC LIMIT 500').all() });
+});
+
+function toCsv(rows) {
+  if (!rows.length) return '';
+  const cols = Object.keys(rows[0]);
+  const cell = (v) => (v == null ? '' : /[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  return [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\r\n') + '\r\n';
+}
+const CSV_EXPORTS = {
+  events: 'SELECT * FROM events ORDER BY id DESC',
+  plans: 'SELECT * FROM plans ORDER BY id',
+  plan_changes: 'SELECT * FROM plan_changes ORDER BY id',
+  handoffs: 'SELECT * FROM handoffs ORDER BY id',
+  ai_ratings: 'SELECT * FROM ai_ratings ORDER BY id',
+};
+app.get('/api/export/:name.csv', (req, res) => {
+  const sql = CSV_EXPORTS[req.params.name];
+  if (!sql) return res.status(404).send('Unknown export');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="vaulta-${req.params.name}.csv"`);
+  res.send('﻿' + toCsv(conn.prepare(sql).all()));
 });
 
 const PORT = Number(process.env.PORT) || 3000;
