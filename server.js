@@ -6,7 +6,8 @@ const express = require('express');
 const crypto = require('crypto');
 const db = require('./src/db');
 const rules = require('./src/rules');
-const { runAssistantTurn, runSupportDraft, MAX_MESSAGE } = require('./src/assistant');
+const { runAssistantTurn, runSupportDraft, MAX_MESSAGE, AI_MODE } = require('./src/assistant');
+const demoAI = require('./src/demo-ai');
 const { logEvent } = require('./src/events');
 const claude = require('./src/claude');
 
@@ -42,6 +43,7 @@ app.get('/api/state', (req, res) => {
 app.post('/api/reset', (req, res) => {
   db.resetToSeed(conn);
   proposals.clear();
+  demoAI.setBehavior('normal');
   res.json({ ok: true });
 });
 
@@ -131,7 +133,7 @@ app.post('/api/assistant', async (req, res) => {
   // Claude slow, down, refused or broken JSON -> the buttons still work (PRD section 8).
   if (r.status === 'error') {
     logEvent(conn, 'assistant_error', { persona, screen: 'assistant', props: { error_type: r.error_type, latency_ms: r.latency_ms } });
-    if (r.error_type === 'no_key') console.warn('ANTHROPIC_API_KEY is not set: the assistant shows the fallback.');
+    if (r.error_type === 'no_key') console.warn('AI_MODE=claude but ANTHROPIC_API_KEY is not set: the assistant shows the fallback.');
     return res.json({ ok: false, error: r.error_type === 'timeout' ? 'timeout' : 'unavailable' });
   }
 
@@ -161,6 +163,15 @@ app.post('/api/assistant', async (req, res) => {
     out.rule_error = proposal_check.error;
   }
   res.json(out);
+});
+
+// Which assistant runs, and (demo only) the Team-view switch to show the PRD section 8 fallbacks.
+app.get('/api/ai', (req, res) => {
+  res.json({ mode: AI_MODE, behavior: AI_MODE === 'demo' ? demoAI.getBehavior() : null, behaviors: demoAI.BEHAVIORS });
+});
+app.post('/api/ai/behavior', (req, res) => {
+  if (AI_MODE !== 'demo') return res.status(400).json({ ok: false, error: 'Only in demo mode' });
+  res.json({ ok: true, behavior: demoAI.setBehavior(req.body && req.body.behavior) });
 });
 
 // Customer rates an AI answer: useful / wrong / confusing.
@@ -240,5 +251,6 @@ app.get('/api/export/:name.csv', (req, res) => {
 const PORT = Number(process.env.PORT) || 3000;
 app.listen(PORT, () => {
   console.log(`Vaulta prototype on http://localhost:${PORT}`);
-  console.log(claude.hasKey() ? `Claude model: ${claude.MODEL}` : 'No ANTHROPIC_API_KEY: the assistant will show its fallback.');
+  if (AI_MODE === 'demo') console.log('Assistant: DEMO mode (scripted answers, no AI, no network calls).');
+  else console.log(claude.hasKey() ? `Assistant: Claude (${claude.MODEL})` : 'AI_MODE=claude but no ANTHROPIC_API_KEY: the assistant will show its fallback.');
 });

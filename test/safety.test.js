@@ -1,5 +1,6 @@
 // npm test — the server phrase check (PRD section 8) and the no-key fallback.
 process.env.DB_PATH = ':memory:';
+process.env.AI_MODE = 'claude'; // checks the Claude path without a key; no network call is made
 delete process.env.ANTHROPIC_API_KEY;
 const test = require('node:test');
 const assert = require('node:assert/strict');

@@ -243,6 +243,7 @@ screens.confirm = async (el) => {
   const pr = S.proposal;
   if (!pr) { location.hash = '#home'; return; }
   const s = pr.summary;
+  const used = () => { if (pr.from_chat && S.chat[pr.chat_index]) S.chat[pr.chat_index].proposal = null; };
   el.innerHTML = `
     <h1>${esc(ACTION_TITLE[pr.action] || 'Confirm')}</h1>
     <section class="card" aria-label="Change to confirm">
@@ -259,6 +260,7 @@ screens.confirm = async (el) => {
     const r = await api('/api/confirm', { proposal_id: pr.proposal_id });
     if (!r.ok) { $('#err').innerHTML = ruleError(r); $('#yes').disabled = false; return; }
     S.proposal = null;
+    used();
     if (pr.from_chat) S.chat.push({ role: 'system', text: `Saved: ${s.text}` });
     toast('Saved.');
     location.hash = '#home';
@@ -266,6 +268,7 @@ screens.confirm = async (el) => {
   $('#no').onclick = async () => {
     await api('/api/reject', { proposal_id: pr.proposal_id });
     S.proposal = null;
+    used();
     if (pr.from_chat) S.chat.push({ role: 'system', text: 'Nothing was changed. Tell me what you would like instead, or use the buttons below.', buttons: true });
     toast('Nothing changed.');
     location.hash = S.returnTo || '#home';
@@ -274,10 +277,11 @@ screens.confirm = async (el) => {
 
 // Deposit Assistant chat. Claude is connected on the server in step 4; until then the fallback shows.
 screens.assistant = async (el) => {
-  const d = await loadState();
+  const [d, ai] = await Promise.all([loadState(), api('/api/ai')]);
   const mode = S.scenario === 'recovery' ? 'recovery' : 'pre_pull';
   el.innerHTML = `
     <h1>Deposit Assistant</h1>
+    ${ai.mode === 'demo' ? '<p class="small"><span class="team-badge" style="background:#6b6f7b">Demo assistant</span> Scripted answers, no AI.</p>' : ''}
     <p class="muted small">${mode === 'recovery' ? 'About the deposit that did not go through.' : 'About your next deposit.'} The assistant suggests; nothing changes until you confirm.</p>
     <div class="chat" id="chat" aria-live="polite"></div>
     <form class="composer" id="form">
@@ -309,7 +313,7 @@ screens.assistant = async (el) => {
       draw();
     });
     chatEl.querySelectorAll('[data-review]').forEach((b) => b.onclick = () => {
-      S.proposal = { ...S.chat[b.dataset.review].proposal, from_chat: true };
+      S.proposal = { ...S.chat[b.dataset.review].proposal, from_chat: true, chat_index: Number(b.dataset.review) };
       S.returnTo = '#assistant';
       location.hash = '#confirm';
     });
@@ -432,6 +436,39 @@ screens.inbox = async (el) => {
       toast(r.edited ? 'Edited reply sent.' : 'Draft approved and sent.');
       render();
     };
+  });
+};
+
+// Demo controls: make the demo assistant slow, down or broken to show the PRD section 8 fallbacks.
+screens.demo = async (el) => {
+  const ai = await api('/api/ai');
+  const LABEL = {
+    normal: ['Working', 'Scripted answers.'],
+    slow: ['Slow (over 8 seconds)', '"Still thinking…", then the buttons. Logs assistant_error: timeout.'],
+    down: ['Down', '"The assistant is not available right now" + buttons + Contact support.'],
+    broken: ['Broken answer', 'Bad JSON from the assistant. Same fallback as down.'],
+  };
+  el.innerHTML = `
+    <span class="team-badge">Team view</span>
+    <h1>Demo controls</h1>
+    <p class="muted small">${ai.mode === 'demo'
+    ? 'The assistant runs in demo mode: scripted answers on the server, no AI and no network call. The business rules, phrase check, confirm card and hand-offs work the same way.'
+    : 'The assistant runs on Claude. These controls work only in demo mode.'}</p>
+    ${ai.mode === 'demo' ? `
+    <section class="stack" aria-labelledby="beh">
+      <h2 id="beh">Assistant behavior</h2>
+      <div class="choice-list">
+        ${ai.behaviors.map((b) => `
+          <button class="choice" data-b="${b}" aria-pressed="${b === ai.behavior}">
+            <div><div class="name">${esc(LABEL[b][0])}</div><div class="muted small">${esc(LABEL[b][1])}</div></div>
+          </button>`).join('')}
+      </div>
+      <p class="muted small">Reset on the start screen sets it back to Working.</p>
+    </section>` : ''}`;
+  el.querySelectorAll('[data-b]').forEach((b) => b.onclick = async () => {
+    await api('/api/ai/behavior', { behavior: b.dataset.b });
+    toast(`Assistant: ${LABEL[b.dataset.b][0]}`);
+    render();
   });
 };
 

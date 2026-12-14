@@ -1,6 +1,12 @@
 // One Deposit Assistant turn and one Support Draft, with every server check from PRD sections 5 and 8.
 // Pure: no database writes. The server (and the eval runner) decide what to save.
 const { callJSON, AIError } = require('./claude');
+const demo = require('./demo-ai');
+
+// AI_MODE=demo (default): scripted answers, no key, no network call.
+// AI_MODE=claude: the Claude API from the server (needs ANTHROPIC_API_KEY).
+const AI_MODE = process.env.AI_MODE === 'claude' ? 'claude' : 'demo';
+const isAIError = (err) => err instanceof AIError || err instanceof demo.DemoError;
 const prompts = require('./prompts');
 const rules = require('./rules');
 const { phraseCheck, SAFE_REPLY } = require('./safety');
@@ -53,9 +59,11 @@ async function runAssistantTurn({ mode, plan, failure, history, message }) {
   const started = Date.now();
   let raw;
   try {
-    raw = await callJSON({ system: prompts.ASSISTANT_SYSTEM, messages: buildMessages(context, history, text), schema: prompts.ASSISTANT_SCHEMA });
+    raw = AI_MODE === 'claude'
+      ? await callJSON({ system: prompts.ASSISTANT_SYSTEM, messages: buildMessages(context, history, text), schema: prompts.ASSISTANT_SCHEMA })
+      : await demo.demoAssistant({ mode, plan, failure, history, message: text });
   } catch (err) {
-    return { status: 'error', error_type: err instanceof AIError ? err.type : 'api_error', detail: err.message, latency_ms: Date.now() - started };
+    return { status: 'error', error_type: isAIError(err) ? err.type : 'api_error', detail: err.message, latency_ms: Date.now() - started };
   }
   const latency_ms = Date.now() - started;
   if (!validShape(raw)) return { status: 'error', error_type: 'bad_json', latency_ms };
@@ -89,14 +97,16 @@ async function runSupportDraft({ customer_message, plan, failure, reason }) {
   };
   let raw;
   try {
-    raw = await callJSON({
-      system: prompts.SUPPORT_SYSTEM,
-      messages: [{ role: 'user', content: `HAND-OFF\n${JSON.stringify(input, null, 1)}` }],
-      schema: prompts.SUPPORT_SCHEMA,
-      timeoutMs: 20000,
-    });
+    raw = AI_MODE === 'claude'
+      ? await callJSON({
+        system: prompts.SUPPORT_SYSTEM,
+        messages: [{ role: 'user', content: `HAND-OFF\n${JSON.stringify(input, null, 1)}` }],
+        schema: prompts.SUPPORT_SCHEMA,
+        timeoutMs: 20000,
+      })
+      : await demo.demoSupportDraft(input);
   } catch (err) {
-    return { status: 'error', error_type: err instanceof AIError ? err.type : 'api_error', tag: null, draft: '', latency_ms: Date.now() - started };
+    return { status: 'error', error_type: isAIError(err) ? err.type : 'api_error', tag: null, draft: '', latency_ms: Date.now() - started };
   }
   const latency_ms = Date.now() - started;
   if (!raw || !['U1', 'U4', 'other'].includes(raw.tag) || typeof raw.draft !== 'string') {
@@ -110,4 +120,4 @@ async function runSupportDraft({ customer_message, plan, failure, reason }) {
   return { status: 'ok', tag: raw.tag, draft, note, latency_ms };
 }
 
-module.exports = { runAssistantTurn, runSupportDraft, MAX_MESSAGE };
+module.exports = { runAssistantTurn, runSupportDraft, MAX_MESSAGE, AI_MODE };
