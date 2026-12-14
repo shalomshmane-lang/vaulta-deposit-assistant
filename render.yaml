@@ -1,0 +1,17 @@
+# Render deploy (free web service). Demo mode: no API key, no outbound calls.
+# Storage is not persistent on the free plan: the SQLite file resets on every restart or redeploy.
+# Download the CSVs from Team view → Events after each pilot session.
+services:
+  - type: web
+    name: vaulta-deposit-assistant
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: AI_MODE
+        value: demo
