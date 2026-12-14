@@ -76,14 +76,28 @@ app.post('/api/confirm', (req, res) => {
   const plan = getPlan(p.persona, p.scenario);
   const result = rules.validate(plan, p.action, p.params, { customer_text: p.customer_text });
   if (!result.ok) return res.json(result);
-  conn.transaction(() => rules.apply(conn, plan, result.change, p.source))();
+  conn.transaction(() => {
+    rules.apply(conn, plan, result.change, p.source);
+    if (p.source === 'assistant') {
+      logEvent(conn, 'assistant_action_confirmed', { persona: p.persona, screen: 'confirm_card', props: { action: p.action, customer_text: p.customer_text } });
+    }
+    logEvent(conn, 'deposit_plan_changed', {
+      persona: p.persona, screen: 'confirm_card',
+      props: { change: p.action, old_value: result.change.old_value, new_value: result.change.new_value, source: p.source || 'button', scenario: p.scenario },
+    });
+  })();
   res.json({ ok: true, action: p.action, summary: result.summary, plan: getPlan(p.persona, p.scenario) });
 });
 
 // "Not right": discard the proposal. Nothing changes.
 app.post('/api/reject', (req, res) => {
-  const existed = proposals.delete(req.body && req.body.proposal_id);
-  res.json({ ok: true, discarded: existed });
+  const id = req.body && req.body.proposal_id;
+  const p = proposals.get(id);
+  proposals.delete(id);
+  if (p && p.source === 'assistant') {
+    logEvent(conn, 'assistant_action_rejected', { persona: p.persona, screen: 'confirm_card', props: { action: p.action, customer_text: p.customer_text } });
+  }
+  res.json({ ok: true, discarded: Boolean(p) });
 });
 
 // The choices still open to this customer (used by the screens and, in step 4, by Claude).
@@ -98,9 +112,11 @@ function lastFailure(planId) {
   return conn.prepare("SELECT * FROM pulls WHERE plan_id = ? AND status = 'failed' ORDER BY pull_date DESC LIMIT 1").get(planId);
 }
 
-function createHandoff({ persona, scenario, plan, customer_message, reason, tag_suggested = null, draft = null }) {
+// tag: the assistant's hand-off tag (U1, U4, other) or null when the customer used Contact support.
+function createHandoff({ persona, scenario, plan, customer_message, reason, tag = null, screen = 'assistant' }) {
   const { lastInsertRowid } = conn.prepare(`INSERT INTO handoffs (persona_id, scenario, customer_message, reason, tag_suggested, draft)
-    VALUES (?, ?, ?, ?, ?, ?)`).run(persona, scenario, String(customer_message || '').slice(0, 500), reason, tag_suggested, draft);
+    VALUES (?, ?, ?, ?, ?, NULL)`).run(persona, scenario, String(customer_message || '').slice(0, 500), reason, tag);
+  logEvent(conn, 'handoff_created', { persona, screen, props: { tag, reason, handoff_id: Number(lastInsertRowid) } });
   const by = replyBy(plan.today);
   return { id: Number(lastInsertRowid), reply_by: by, reply_by_text: rules.prettyDate(by) };
 }
@@ -126,6 +142,8 @@ app.post('/api/assistant', async (req, res) => {
   if (!text) return res.status(400).json({ ok: false, error: 'Empty message' });
   const mode = scenario === 'recovery' ? 'recovery' : 'pre_pull';
   const failure = mode === 'recovery' ? lastFailure(plan.id) : null;
+  const turn = (Array.isArray(history) ? history.filter((h) => h && h.role === 'user').length : 0) + 1;
+  logEvent(conn, 'assistant_message_sent', { persona, screen: 'assistant', props: { length: text.length, turn_number: turn, mode } });
 
   const r = await runAssistantTurn({ mode, plan, failure, history: Array.isArray(history) ? history : [], message: text });
   const message_id = crypto.randomUUID();
@@ -140,7 +158,7 @@ app.post('/api/assistant', async (req, res) => {
   // Reply failed the phrase check: safe fixed reply + hand-off.
   if (r.status === 'blocked') {
     logEvent(conn, 'assistant_error', { persona, screen: 'assistant', props: { error_type: 'blocked_reply', rule: r.blocked.rule } });
-    const h = createHandoff({ persona, scenario, plan, customer_message: text, reason: `blocked_reply:${r.blocked.rule}` });
+    const h = createHandoff({ persona, scenario, plan, customer_message: text, reason: `blocked_reply:${r.blocked.rule}`, tag: 'other' });
     draftHandoff(h.id, plan, failure);
     return res.json({ ok: true, message_id, reply: r.reply, handoff: h, fallback_buttons: true });
   }
@@ -152,7 +170,7 @@ app.post('/api/assistant', async (req, res) => {
   const out = { ok: true, message_id, reply: output.reply, question: output.question, action: output.action.type };
 
   if (output.action.type === 'handoff') {
-    out.handoff = createHandoff({ persona, scenario, plan, customer_message: text, reason: output.action.reason || output.action.tag });
+    out.handoff = createHandoff({ persona, scenario, plan, customer_message: text, reason: output.action.reason || 'assistant_handoff', tag: output.action.tag });
     draftHandoff(out.handoff.id, plan, failure);
   } else if (proposal_check && proposal_check.ok) {
     const id = crypto.randomUUID();
@@ -179,6 +197,7 @@ app.post('/api/rate', (req, res) => {
   const { persona, message_id, rating } = req.body || {};
   if (!['useful', 'wrong', 'confusing'].includes(rating)) return res.status(400).json({ ok: false, error: 'Bad rating' });
   conn.prepare('INSERT INTO ai_ratings (persona_id, message_id, rating) VALUES (?, ?, ?)').run(persona, message_id || null, rating);
+  logEvent(conn, 'ai_answer_rated', { persona, screen: 'assistant', props: { rating, message_id: message_id || null } });
   res.json({ ok: true });
 });
 
@@ -191,14 +210,12 @@ function replyBy(today) {
 }
 
 app.post('/api/handoffs', (req, res) => {
-  const { persona, scenario, customer_message, reason, tag_suggested, draft } = req.body || {};
+  const { persona, scenario, customer_message, reason } = req.body || {};
   const plan = getPlan(persona, scenario);
   if (!plan) return res.status(404).json({ ok: false, error: 'Unknown persona or scenario' });
-  const text = String(customer_message || '').slice(0, 500);
-  const { lastInsertRowid } = conn.prepare(`INSERT INTO handoffs (persona_id, scenario, customer_message, reason, tag_suggested, draft)
-    VALUES (?, ?, ?, ?, ?, ?)`).run(persona, scenario, text, reason || 'contact_support', tag_suggested || null, draft || null);
-  const by = replyBy(plan.today);
-  res.json({ ok: true, id: lastInsertRowid, reply_by: by, reply_by_text: rules.prettyDate(by) });
+  // Contact support (the fallback when the assistant is down): a hand-off without a draft.
+  const h = createHandoff({ persona, scenario, plan, customer_message, reason: reason || 'contact_support', screen: 'support' });
+  res.json({ ok: true, ...h });
 });
 
 // Oldest first (PRD section 8: unanswered hand-offs are shown oldest first).
@@ -219,7 +236,30 @@ app.post('/api/handoffs/:id/send', (req, res) => {
   if (!text) return res.status(400).json({ ok: false, error: 'Write a reply' });
   const edited = text !== (h.draft || '') || tag !== h.tag_suggested;
   conn.prepare("UPDATE handoffs SET tag_final = ?, final_text = ?, status = 'sent', sent_at = datetime('now') WHERE id = ?").run(tag, text, h.id);
+  const minutes = conn.prepare("SELECT ROUND((julianday('now') - julianday(created_at)) * 1440, 1) AS m FROM handoffs WHERE id = ?").get(h.id).m;
+  logEvent(conn, edited ? 'support_draft_edited' : 'support_draft_approved', {
+    persona: h.persona_id, screen: 'support_inbox',
+    props: { handoff_id: h.id, tag_before: h.tag_suggested, tag_after: tag, tag_changed: tag !== h.tag_suggested, had_draft: Boolean(h.draft), minutes_to_reply: minutes },
+  });
   res.json({ ok: true, edited });
+});
+
+// ---------- Events sent by the screens (PRD section 10) ----------
+// Only these names are accepted from the browser; the rest are logged by the server itself.
+const CLIENT_EVENTS = {
+  heads_up_shown: ['amount', 'pull_date', 'balance'],
+  recovery_shown: ['amount', 'failure_date'],
+  heads_up_option_selected: ['option'],
+  assistant_opened: ['mode'],
+};
+app.post('/api/events', (req, res) => {
+  const { name, persona, screen, props } = req.body || {};
+  const allowed = CLIENT_EVENTS[name];
+  if (!allowed || !conn.prepare('SELECT 1 FROM personas WHERE id = ?').get(persona)) return res.status(400).json({ ok: false });
+  const clean = {};
+  for (const k of allowed) if (props && props[k] !== undefined) clean[k] = typeof props[k] === 'number' ? props[k] : String(props[k]).slice(0, 40);
+  logEvent(conn, name, { persona, screen: String(screen || '').slice(0, 30), props: clean });
+  res.json({ ok: true });
 });
 
 // ---------- Events screen and CSV downloads ----------

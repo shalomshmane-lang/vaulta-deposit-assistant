@@ -25,6 +25,15 @@ async function api(path, body) {
   return data;
 }
 
+// Screen events (PRD section 10). Saved by our own server; nothing goes to an analytics service.
+function track(name, screen, props = {}) {
+  if (!S.persona) return;
+  fetch('/api/events', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, persona: S.persona, screen, props }),
+  }).catch(() => {});
+}
+
 function toast(text) {
   const t = $('#toast');
   t.textContent = text;
@@ -182,7 +191,10 @@ screens.warning = async (el) => {
       <a class="btn" href="#assistant">Ask the assistant</a>
     </div>
     <div id="err"></div>`;
-  $('#skip').onclick = () => propose('skip_this_pull', {}, 'button', $('#err'));
+  track('heads_up_shown', 'warning', { amount: p.next_pull_amount, pull_date: p.next_pull_date, balance: p.balance });
+  el.querySelector('a[href="#lower"]').addEventListener('click', () => track('heads_up_option_selected', 'warning', { option: 'lower' }));
+  el.querySelector('a[href="#assistant"]').addEventListener('click', () => track('heads_up_option_selected', 'warning', { option: 'assistant' }));
+  $('#skip').onclick = () => { track('heads_up_option_selected', 'warning', { option: 'skip' }); propose('skip_this_pull', {}, 'button', $('#err')); };
 };
 
 // After a failed pull (PRD section 4: the assistant opens in recovery mode from here).
@@ -203,7 +215,12 @@ screens.recovery = async (el) => {
       <a class="btn" href="#assistant">Ask the assistant</a>
     </div>` : '<a class="btn" href="#home">Back to home</a>'}
     <div id="err"></div>`;
-  if ($('#skip')) $('#skip').onclick = () => propose('skip_this_pull', {}, 'button', $('#err'));
+  track('recovery_shown', 'recovery', { amount: fail.amount, failure_date: fail.pull_date });
+  if ($('#skip')) {
+    el.querySelector('a[href="#lower"]').addEventListener('click', () => track('heads_up_option_selected', 'recovery', { option: 'lower' }));
+    el.querySelector('a[href="#assistant"]').addEventListener('click', () => track('heads_up_option_selected', 'recovery', { option: 'assistant' }));
+    $('#skip').onclick = () => { track('heads_up_option_selected', 'recovery', { option: 'skip' }); propose('skip_this_pull', {}, 'button', $('#err')); };
+  }
 };
 
 screens.lower = async (el) => {
@@ -290,6 +307,7 @@ screens.assistant = async (el) => {
       <div class="counter" id="count">0 / 500</div></div>
     </form>`;
   const chatEl = $('#chat');
+  track('assistant_opened', 'assistant', { mode });
 
   const draw = () => {
     chatEl.innerHTML = `<div class="msg ai">Hi ${esc(d.persona.name)}. Tell me in your own words what would work for your deposit.</div>` +
